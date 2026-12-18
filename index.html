@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Cartes Wi-Fi — impression</title>
+<style>
+  :root{
+    --ink:#1a2a55; --code:#101d40; --paper:#efe6d3; --gold:#e7cd8a;
+    --ui:#f4f1ea; --uifg:#1c1f26; --accent:#E8873A; --muted:#6b6f7a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--ui);color:var(--uifg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  .bar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid #ddd;
+    padding:10px max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));
+    display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+  .bar h1{font-size:16px;margin:0;color:var(--ink)}
+  .bar .meta{font-size:13px;color:var(--muted)}
+  .bar button{margin-inline-start:auto;background:var(--accent);color:#fff;border:0;border-radius:10px;
+    padding:12px 18px;font-size:16px;font-weight:700;cursor:pointer}
+  .help{font-size:12px;color:var(--muted);padding:8px max(16px,env(safe-area-inset-left));line-height:1.5}
+  .help .ar{direction:rtl;text-align:right;display:block}
+  .msg{max-width:560px;margin:40px auto;padding:20px;background:#fff;border-radius:12px;line-height:1.6}
+  #sheets{padding:12px 0 40px}
+
+  /* ---- A4: 4 colonnes x 10 lignes = 40 cartes ---- */
+  .sheet{width:210mm;height:297mm;padding:6mm;margin:0 auto 12px;background:#fff;
+    display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(10,1fr);gap:0;
+    box-shadow:0 1px 6px rgba(0,0,0,.15);transform-origin:top left}
+  .card{padding:.6mm;min-width:0;min-height:0}
+  .in{height:100%;border:.45mm solid var(--ink);border-radius:1.6mm;overflow:hidden;background:var(--paper);
+    display:flex;font-family:Arial,Helvetica,sans-serif}
+  .rail{width:4.6mm;background:var(--ink);display:flex;align-items:center;justify-content:center}
+  .rail span{transform:rotate(-90deg);white-space:nowrap;color:var(--gold);font-weight:700;font-size:7.5pt}
+  .main{flex:1;min-width:0;padding:1.2mm 1.8mm;display:flex;flex-direction:column;justify-content:space-between}
+  .name{font-size:9pt;font-weight:700;color:var(--ink);line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .code{border:.4mm solid var(--ink);border-radius:.8mm;text-align:center;font-weight:700;font-size:12.5pt;
+    letter-spacing:.35mm;color:var(--code);padding:.3mm 0;font-variant-numeric:tabular-nums}
+  .info{font-size:5.6pt;color:#333;line-height:1.3}
+  .info b{color:var(--ink)}
+  .num{float:right;color:#888}
+
+  @page{size:A4 portrait;margin:0}
+  @media print{
+    html,body{background:#fff}
+    .bar,.help,.msg{display:none!important}
+    #sheets{padding:0}
+    .sheet{margin:0;box-shadow:none;zoom:1!important;transform:none!important;page-break-after:always;break-after:page}
+    .sheet:last-child{page-break-after:auto;break-after:auto}
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  }
+</style>
+</head>
+<body>
+<div class="bar" id="bar" hidden>
+  <h1 id="ttl"></h1>
+  <div class="meta" id="meta"></div>
+  <button id="pr" type="button">🖨️ Imprimer / PDF</button>
+</div>
+<div class="help" id="help" hidden>
+  Imprimer ou « Enregistrer en PDF ». Si le bouton ne fait rien : menu ⋮ du navigateur → Partager → Imprimer.
+  <span class="ar">اضغط الزرّ للطباعة أو الحفظ PDF. إن لم يعمل: قائمة المتصفّح ⋮ ← مشاركة ← طباعة.</span>
+</div>
+<div class="msg" id="msg" hidden></div>
+<div id="sheets"></div>
+
+<script>
+(function(){
+  "use strict";
+  var ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  // jeux de caracteres des codes (v2) - IDENTIQUES a tk-gen.rsc
+  var SETS = {
+    n: "0123456789",
+    l: "abcdefghjkmnpqrstuvwxyz",
+    u: "ABCDEFGHJKLMNPQRSTUVWXYZ",
+    m: "abcdefghjkmnpqrstuvwxyz23456789"
+  };
+
+  function dec(s){ try { return decodeURIComponent(s); } catch(e){ return s; } }
+
+  // durees RouterOS : "3h", "1d", "30d", "2h30m", "03:00:00", "1d00:00:00", "1w2d03:00:00"
+  function secs(v){
+    v = String(v||"").trim().toLowerCase();
+    if(!v) return 0;
+    var t = 0, m, hm = v.match(/(\d+):(\d\d):(\d\d)$/);
+    if(hm){ t += (+hm[1])*3600 + (+hm[2])*60 + (+hm[3]); v = v.slice(0, v.length - hm[0].length); }
+    var re = /(\d+)\s*([wdhms])/g;
+    while((m = re.exec(v))){ t += (+m[1]) * {w:604800,d:86400,h:3600,m:60,s:1}[m[2]]; }
+    if(!t && /^\d+$/.test(v)) t = +v;
+    return t;
+  }
+  function fr(v){
+    var s = secs(v);
+    if(s <= 0) return String(v||"");
+    if(s % 2592000 === 0) return (s/2592000) + " Mois";
+    if(s % 86400 === 0){ var d = s/86400; return d + " Jour" + (d>1?"s":""); }
+    if(s % 3600 === 0){ var h = s/3600; return h + " Heure" + (h>1?"s":""); }
+    if(s >= 3600){ var hh = Math.floor(s/3600), mm = Math.round((s%3600)/60); return hh + "h" + (mm<10?"0":"") + mm; }
+    if(s % 60 === 0) return (s/60) + " Minutes";
+    return s + " s";
+  }
+  function money(p){
+    var n = String(p||"").replace(/\s/g,"");
+    if(!/^\d+$/.test(n)) return String(p||"");
+    return n.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  }
+  function decodeCodes(str, L, K, cs){
+    var out = [], B = cs ? cs.length : 10;
+    for(var i = 0; i + K <= str.length; i += K){
+      var n = 0, ok = true;
+      for(var j = 0; j < K; j++){
+        var d = ALPHA.indexOf(str.charAt(i+j));
+        if(d < 0){ ok = false; break; }
+        n = n * 64 + d;
+      }
+      if(!ok) return null;
+      var c = "";
+      if(cs){
+        for(var q = 0; q < L; q++){ c = cs.charAt(n % B) + c; n = Math.floor(n / B); }
+      } else {
+        c = String(n);
+        while(c.length < L) c = "0" + c;
+      }
+      out.push(c);
+    }
+    return out;
+  }
+
+  function parse(h){
+    h = (h || "").replace(/^#/, "");
+    if(h === "demo"){
+      var demo = [];
+      for(var k = 0; k < 40; k++) demo.push(String(10000000 + Math.floor(Math.random()*89999999)));
+      return {name:"Wi-Fi DEMO", price:"1000", cur:"F", prof:"3h", valid:"1d", lim:"03:00:00", dns:"demo.net", codes:demo};
+    }
+    var f = h.split("~");
+    var v2 = f[0] === "2";
+    if(f.length < (v2 ? 12 : 11) || (f[0] !== "1" && !v2)) return null;
+    var L = parseInt(f[8],10), K = parseInt(f[9],10), cs = null;
+    if(v2){ cs = SETS[f[10]]; if(!cs) return null; }
+    if(!(L >= 4 && L <= 12 && K >= 1 && K <= 9)) return null;
+    var codes = decodeCodes(f.slice(v2 ? 11 : 10).join("~"), L, K, cs);
+    if(!codes || !codes.length) return null;
+    return {name:dec(f[1]), price:dec(f[2]), cur:dec(f[3]), prof:dec(f[4]), valid:dec(f[5]),
+            lim:dec(f[6]), dns:dec(f[7]), codes:codes};
+  }
+
+  function el(tag, cls, txt){
+    var e = document.createElement(tag);
+    if(cls) e.className = cls;
+    if(txt != null) e.textContent = txt;
+    return e;
+  }
+
+  function card(d, code, num){
+    var c = el("div","card"), inn = el("div","in"), rail = el("div","rail"), main = el("div","main");
+    rail.appendChild(el("span", null, money(d.price) + (d.price ? " " + d.cur : "")));
+    main.appendChild(el("div","name", d.name));
+    main.appendChild(el("div","code", code));
+    var info = el("div","info");
+    var ts = secs(d.lim), vs = secs(d.valid);
+    function lab(t, v){ var b = el("b", null, t); info.appendChild(b); info.appendChild(document.createTextNode(" " + v)); }
+    if(ts > 0 && vs > 0 && ts < vs){ lab("Durée", fr(d.lim)); info.appendChild(document.createTextNode(" · ")); lab("Validité", fr(d.valid)); }
+    else if(vs > 0){ lab("Validité", fr(d.valid)); }
+    else if(ts > 0){ lab("Durée", fr(d.lim)); }
+    else { lab("Forfait", d.prof); }
+    info.appendChild(el("br"));
+    if(d.dns){ lab("Portail:", d.dns); }
+    info.appendChild(el("span","num","[" + num + "]"));
+    main.appendChild(info);
+    inn.appendChild(rail); inn.appendChild(main); c.appendChild(inn);
+    return c;
+  }
+
+  function fit(){
+    var sheets = document.querySelectorAll(".sheet");
+    if(!sheets.length) return;
+    var px = sheets[0].offsetWidth || 794;
+    var avail = Math.min(window.innerWidth, document.documentElement.clientWidth) - 16;
+    var z = Math.min(1, avail / px);
+    for(var i = 0; i < sheets.length; i++) sheets[i].style.zoom = z;
+  }
+
+  function render(){
+    var box = document.getElementById("sheets");
+    box.textContent = "";
+    var d = parse(location.hash);
+    var bar = document.getElementById("bar"), help = document.getElementById("help"), msg = document.getElementById("msg");
+    if(!d){
+      bar.hidden = true; help.hidden = true; msg.hidden = false;
+      msg.textContent = "Lien incomplet. Ouvrez le lien envoyé par le bot Telegram (/gen). — الرابط ناقص. افتح الرابط الذي أرسله البوت.";
+      return;
+    }
+    msg.hidden = true; bar.hidden = false; help.hidden = false;
+    var pages = Math.ceil(d.codes.length / 40);
+    document.getElementById("ttl").textContent = d.name;
+    document.getElementById("meta").textContent = d.codes.length + " cartes · " + d.prof + " · " + money(d.price) + " " + d.cur + " · " + pages + " page(s) A4";
+    document.title = d.name + " — " + d.codes.length + " cartes " + d.prof;
+    var sheet = null;
+    for(var i = 0; i < d.codes.length; i++){
+      if(i % 40 === 0){ sheet = el("div","sheet"); box.appendChild(sheet); }
+      sheet.appendChild(card(d, d.codes[i], i + 1));
+    }
+    fit();
+  }
+
+  document.getElementById("pr").addEventListener("click", function(){ window.print(); });
+  window.addEventListener("hashchange", render);
+  window.addEventListener("resize", fit);
+  window.addEventListener("beforeprint", function(){
+    var s = document.querySelectorAll(".sheet"); for(var i = 0; i < s.length; i++) s[i].style.zoom = 1;
+  });
+  window.addEventListener("afterprint", fit);
+  render();
+})();
+</script>
+</body>
+</html>
